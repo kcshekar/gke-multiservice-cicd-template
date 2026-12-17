@@ -1,0 +1,41 @@
+name: Release gate
+
+# Runs the caller repo's own copy of the gate (scripts/release-gate.py and
+# docs/release/, set up by the playbook's /release-check). It checks launch
+# documents, links, registers and sign-offs, and fails on BLOCK, so jobs that
+# `needs:` it are skipped. Call it before the first job with side effects
+# (build, migrate), on the production trigger only. Not legal advice.
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: prod fails on BLOCK; staging and dev only report
+        type: string
+        default: prod
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check launch evidence
+        # bash here means -eo pipefail, so the gate's exit code survives the tee.
+        shell: bash
+        env:
+          STAGE: ${{ inputs.stage }}
+        run: |
+          if [ ! -f scripts/release-gate.py ]; then
+            echo "::error::scripts/release-gate.py is missing. Run /release-check in this repo first."
+            exit 1
+          fi
+          python3 scripts/release-gate.py --stage "$STAGE" | tee "$RUNNER_TEMP/release-gate.txt"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/release-gate.txt" ]; then
+            { echo '```text'; cat "$RUNNER_TEMP/release-gate.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi

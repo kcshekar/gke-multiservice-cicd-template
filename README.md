@@ -15,7 +15,7 @@ k8s/components/      ingress (GCE Ingress, HTTPS redirect, Let's Encrypt issuers
                      external-secrets (Secret Manager to a Kubernetes Secret)
 k8s/overlays/        staging, production: domains, replicas, resources, image tags
 .github/workflows/   reusable: ci-bun, ci-node-pnpm, ci-python-uv, security-scan,
-                     build-push, deploy-gke
+                     release-gate, build-push, deploy-gke
 stacks/              nextjs, bun-hono, node-express-turbo, python-fastapi-uv,
                      expo-react-native
 default.json         shared Renovate preset
@@ -47,7 +47,24 @@ jobs:
     uses: OWNER/gke-multiservice-cicd-template/.github/workflows/security-scan.yml@COMMIT_SHA
 ```
 
-A deploy runs `build-push.yml` once per image, then `deploy-gke.yml`. Give the calling jobs `permissions: { id-token: write, contents: read }`.
+A deploy runs `build-push.yml` once per image, then `deploy-gke.yml`.
+
+Before a production release, run `release-gate.yml` first and make the first job with side effects (build, migrate) need it. It runs the repo's own `scripts/release-gate.py` (set up by the playbook's `/release-check`) and fails on `BLOCK`, so the jobs after it are skipped. Gate the production trigger only:
+
+```yaml
+jobs:
+  release-gate:
+    if: github.event_name == 'release'
+    uses: OWNER/gke-multiservice-cicd-template/.github/workflows/release-gate.yml@COMMIT_SHA
+  build-and-push:
+    needs: [release-gate]
+    if: ${{ !failure() && !cancelled() }}
+  deploy:
+    needs: [build-and-push]
+    if: ${{ !failure() && !cancelled() }}
+```
+
+`!failure()` lets staging runs go ahead when the gate job is skipped; a failed gate still skips the build. Every job after the gate needs the same `if:`, because the default `success()` also treats a skipped job further up as not successful. The gate's report is not legal advice. Give the calling jobs `permissions: { id-token: write, contents: read }`.
 
 ## Use a stack
 Run the official generator named in `stacks/<stack>/README.md`, then apply the short list there. These are not project skeletons, because copied skeletons go stale.
